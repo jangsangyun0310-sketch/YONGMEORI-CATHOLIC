@@ -208,6 +208,35 @@ test('오늘의 말씀 추출: 한글 자모가 섞인 절 표기도 읽는다',
   assert.throws(() => parseTodayword('<html>no data</html>'));
 });
 
+test('오늘의 말씀 추출: "복음의 시작입니다"와 장을 넘는 절 표기도 읽는다', () => {
+  const head = (d, f) => `<a class="active" href="javascript:view_content('1','자','${d}','${f}','x','y');">`;
+  assert.equal(parseTodayword(head('20261206', '대림 제2주일')
+    + '&lt;너희는 주님의 길을 곧게 내어라.&gt;<br>✠ 마르코가 전한 거룩한 복음의 시작입니다.1,1-8<br>').verse,
+  '너희는 주님의 길을 곧게 내어라. (마르코 1,1-8)');
+  assert.equal(parseTodayword(head('20261205', '대림 제1주간 토요일')
+    + '&lt;예수님께서는 군중을 가엾게 여기셨다.&gt;<br>✠ 마태오가 전한 거룩한 복음입니다.9,35─10,1.5ㄱ.6-8<br>').verse,
+  '예수님께서는 군중을 가엾게 여기셨다. (마태오 9,35─10,1.5ㄱ.6-8)');
+});
+
+test('게시 기간: 지난 공지·팝업은 안 보이고, 밤 갱신 때 지워짐', async () => {
+  const { execSync } = await import('node:child_process');
+  const { CRON_SECRET } = await import('./helpers.mjs');
+  const kst = (days) => new Date(Date.now() + 9 * 3600e3 + days * 86400e3).toISOString().slice(0, 10);
+  const sql = (q) => JSON.parse(execSync(`npx wrangler d1 execute DB --local --persist-to .wrangler/test-state --json --command "${q}"`,
+    { encoding: 'utf8' }))[0].results;
+  sql(`INSERT INTO notices (tag, title, date, expires) VALUES ('t', '기간지난공지', 'x', '${kst(-1)}'), ('t', '오늘까지공지', 'x', '${kst(0)}');`
+    + ` UPDATE announce SET active = 1, title = '지난팝업', expires = '${kst(-1)}' WHERE id = 1;`);
+  const home = await (await fetch(BASE + '/api/home')).json();
+  const titles = home.notices.map((n) => n.title);
+  assert.ok(titles.includes('오늘까지공지'));
+  assert.ok(!titles.includes('기간지난공지'));
+  assert.equal(home.announce.active, false);
+  // 오늘의 말씀 갱신이 (인터넷 때문에) 실패해도 정리는 먼저 된다
+  await fetch(BASE + '/api/cron/todayword', { method: 'POST', headers: { Authorization: `Bearer ${CRON_SECRET}` } });
+  assert.deepEqual(sql("SELECT title FROM notices WHERE title IN ('기간지난공지', '오늘까지공지')").map((r) => r.title), ['오늘까지공지']);
+  assert.deepEqual(sql('SELECT active, expires FROM announce'), [{ active: 0, expires: '' }]);
+});
+
 test('본당 일정: 여러 날짜 일정·하루 일정 추가, 잘못된 날짜 거부, 홈페이지에 날짜순으로', async () => {
   assert.equal((await call('/api/admin/schedule', { token: 'owner-token', method: 'POST', body: { date: '2026.10.01', title: '잘못된 날짜' } })).status, 400);
   assert.equal((await call('/api/admin/schedule', { token: 'owner-token', method: 'POST', body: { date: '2026-10-05', endDate: '2026-10-03', title: '거꾸로' } })).status, 400);

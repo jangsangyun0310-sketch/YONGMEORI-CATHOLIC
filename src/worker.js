@@ -18,10 +18,27 @@ import { updateTodayword, TodaywordError } from './todayword.js';
 
 // ---------- 읽기 (홈페이지용, 로그인 불필요) ----------
 
+// 한국 시간 오늘 날짜 'YYYY-MM-DD' (공지·팝업의 게시 기간 비교용)
+export function kstToday(now = Date.now()) {
+  return new Date(now + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 // 공지 날짜 칸은 "상시 모집" 같은 문구일 수 있어서, 추가한 순서(최근 것이 위)로 보여준다
+// 게시 기간(expires)이 지난 공지는 밤에 지워지기 전이라도 보이지 않게 한다
 async function listNotices(db) {
-  const { results } = await db.prepare('SELECT id, tag, title, date, body FROM notices ORDER BY id DESC').all();
+  const { results } = await db.prepare("SELECT id, tag, title, date, body FROM notices WHERE expires = '' OR expires >= ? ORDER BY id DESC")
+    .bind(kstToday()).all();
   return results;
+}
+
+// 게시 기간이 지난 공지는 지우고 팝업은 끈다 (매일 밤 cron/todayword 때 실행)
+async function cleanupExpired(db) {
+  const today = kstToday();
+  const [n, a] = await db.batch([
+    db.prepare("DELETE FROM notices WHERE expires <> '' AND expires < ?").bind(today),
+    db.prepare(`UPDATE announce SET active = 0, expires = '', updated_at = ${NOW} WHERE expires <> '' AND expires < ?`).bind(today),
+  ]);
+  return { noticesDeleted: n.meta.changes, announceOff: a.meta.changes > 0 };
 }
 
 async function listSchedule(db) {
@@ -78,8 +95,8 @@ async function getBulletin(db, id) {
 }
 
 async function getAnnounce(db) {
-  const r = await db.prepare('SELECT active, title, text, image FROM announce WHERE id = 1').first();
-  return r ? { active: !!r.active, title: r.title, text: r.text, image: r.image } : { active: false, title: '', text: '', image: '' };
+  const r = await db.prepare('SELECT active, title, text, image, expires FROM announce WHERE id = 1').first();
+  return r ? { active: !!r.active && (!r.expires || r.expires >= kstToday()), title: r.title, text: r.text, image: r.image } : { active: false, title: '', text: '', image: '' };
 }
 
 async function getTodayword(db) {
@@ -307,7 +324,7 @@ async function handleAdmin(request, env, url, route) {
     await syncPhotos(env, me.email, '접속 시 팝업', {
       blobs: readBlobs(p.blobs), newPaths: a.image ? [a.image] : [], oldPaths: old.image ? [old.image] : [], exclude: { kind: 'announce' },
     });
-    await db.prepare(`UPDATE announce SET active = ?, title = ?, text = ?, image = ?, updated_at = ${NOW} WHERE id = 1`)
+    await db.prepare(`UPDATE announce SET active = ?, title = ?, text = ?, image = ?, expires = '', updated_at = ${NOW} WHERE id = 1`)
       .bind(a.active ? 1 : 0, a.title, a.text, a.image).run();
     return json({ ok: true, data: await getAnnounce(db) });
   }
@@ -406,8 +423,9 @@ async function handleApi(request, env, url) {
   if (route === 'cron/todayword' && method === 'POST') {
     const auth = request.headers.get('Authorization') || '';
     if (!env.CRON_SECRET || !safeEqual(auth, `Bearer ${env.CRON_SECRET}`)) throw new HttpError(401, 'unauthorized');
+    const cleanup = await cleanupExpired(db);
     try {
-      return json({ ok: true, todayword: await updateTodayword(env) });
+      return json({ ok: true, cleanup, todayword: await updateTodayword(env) });
     } catch (err) {
       if (err instanceof TodaywordError) return json({ ok: false, error: err.message }, 502);
       throw err;

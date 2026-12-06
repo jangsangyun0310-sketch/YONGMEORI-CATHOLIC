@@ -16,9 +16,10 @@ export function parseTodayword(html) {
   if (!/^(백|홍|녹|자|흑)$/.test(color)) throw new TodaywordError(`unexpected liturgical color value: "${color}"`);
   if (!feastName) throw new TodaywordError('feast name was empty');
 
-  // 인용 표기에는 "9,43ㄴ-45"처럼 절을 한글 자모로 세분한 경우가 있다
+  // 인용 표기에는 "9,43ㄴ-45"처럼 절을 한글 자모로 세분하거나 "9,35─10,1"처럼 장을 넘는 경우가 있다
+  // 마르코 복음 1장 첫 부분은 "복음의 시작입니다."로 나온다 (2026-12-06 대림 제2주일에 이것 때문에 갱신 실패)
   const gospelMatch = html.match(
-    /&lt;([^&]+?)&gt;<br>[^\s]*\s*([가-힣]+?)(?:이|가) 전한 거룩한 복음입니다\.([0-9]+,[0-9,\-.ㄱ-ㅎ]+)<br>/
+    /&lt;([^&]+?)&gt;<br>[^\s]*\s*([가-힣]+?)(?:이|가) 전한 거룩한 복음(?:의 시작)?입니다\.([0-9]+,[0-9,.ㄱ-ㅎ\-–—─]+)<br>/
   );
   if (!gospelMatch) throw new TodaywordError('could not find the Gospel quote/citation pattern');
   const [, quoteRaw, book, citation] = gospelMatch;
