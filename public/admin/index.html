@@ -90,6 +90,8 @@
   .file-box input { display: none; }
   .file-box .preview { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
   .file-box .preview img { width: 120px; height: 120px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+  .file-box .album-photos { margin-top: 12px; }
+  .file-box.is-drop { border-color: var(--ink-soft); background: var(--ivory-deep); }
   .file-box .hint { color: var(--ink-soft); font-size: .85rem; margin: 8px 0 0; }
   .actions { display: flex; gap: 10px; margin-top: 24px; flex-wrap: wrap; }
   .actions .btn { flex: 1; }
@@ -329,15 +331,16 @@
   }
 
   // 사진 선택 상자 UI. 선택하면 바로 줄여서 미리보기까지 보여준다.
-  function fileBox({ multiple, current, maxSide, quality, allowRemove }) {
+  function fileBox({ multiple, current, maxSide, quality, allowRemove, append }) {
+    // append: 다시 고르면 바꾸지 않고 뒤에 더한다(사진이 여러 폴더에 나뉘어 있을 때)
     // current는 경로 하나 또는 경로 배열(주보 여러 면)
     const currentList = Array.isArray(current) ? current.filter(Boolean) : (current ? [current] : []);
     const box = document.createElement('div');
     box.className = 'file-box';
     box.innerHTML = `
-      <label class="btn btn--outline btn--sm"><input type="file" accept="image/*" ${multiple ? 'multiple' : ''}>📷 ${currentList.length ? '사진 바꾸기' : '사진 고르기'}</label>
+      <label class="btn btn--outline btn--sm"><input type="file" accept="image/*" ${multiple ? 'multiple' : ''}><span data-pick-label>📷 ${currentList.length ? '사진 바꾸기' : '사진 고르기'}</span></label>
       ${allowRemove && currentList.length ? '<button type="button" class="btn btn--danger btn--sm" style="margin-left:8px;">사진 지우기</button>' : ''}
-      <p class="hint">${multiple ? '여러 장을 한 번에 골라도 됩니다. (휴대폰은 사진을 길게 눌러 여러 장 선택, PC는 Ctrl 누르고 클릭)' : '휴대폰 사진첩이나 컴퓨터에서 고르세요.'}</p>
+      <p class="hint">${append ? '사진이 여러 폴더에 있으면 한 폴더에서 고른 뒤 버튼을 다시 눌러 다른 폴더에서 더 고르세요. 앞에 고른 사진에 계속 더해집니다. PC에서는 폴더 창의 사진을 이 상자로 끌어다 놓아도 됩니다.' : multiple ? '여러 장을 한 번에 골라도 됩니다. (휴대폰은 사진을 길게 눌러 여러 장 선택, PC는 Ctrl 누르고 클릭)' : '휴대폰 사진첩이나 컴퓨터에서 고르세요.'}</p>
       <div class="preview"></div>
     `;
     const input = box.querySelector('input');
@@ -345,6 +348,23 @@
     const state = { pending: [], removed: false };
     function renderPreview() {
       preview.innerHTML = '';
+      if (append) {
+        preview.className = 'album-photos';
+        box.querySelector('[data-pick-label]').textContent = state.pending.length ? `📷 사진 더 고르기 (지금 ${state.pending.length}장)` : '📷 사진 고르기';
+        state.pending.forEach((p) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'album-photo';
+          wrap.innerHTML = '<img alt=""><button type="button" class="album-photo-x" aria-label="이 사진 빼기">✕</button>';
+          wrap.querySelector('img').src = p.previewUrl;
+          wrap.querySelector('button').addEventListener('click', () => {
+            state.pending = state.pending.filter((x) => x !== p);
+            URL.revokeObjectURL(p.previewUrl);
+            renderPreview();
+          });
+          preview.appendChild(wrap);
+        });
+        return;
+      }
       if (state.pending.length) {
         state.pending.forEach((p) => { const im = document.createElement('img'); im.src = p.previewUrl; preview.appendChild(im); });
       } else if (!state.removed) {
@@ -352,8 +372,32 @@
       }
     }
     renderPreview();
+    // 이미 고른 사진은 건너뛰고 뒤에 더한다. 못 읽는 사진이 있어도 나머지는 남긴다.
+    async function addFiles(files) {
+      busy('사진을 준비하는 중입니다…');
+      const failed = [];
+      for (const f of files) {
+        const key = `${f.name}|${f.size}|${f.lastModified}`;
+        if (state.pending.some((p) => p.key === key)) continue;
+        try { state.pending.push({ ...(await compressImage(f, maxSide, quality)), key }); } catch { failed.push(f.name); }
+      }
+      renderPreview();
+      unbusy();
+      if (failed.length) alert('읽을 수 없는 파일은 뺐습니다: ' + failed.join(', '));
+    }
+    if (append) {
+      box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('is-drop'); });
+      box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('is-drop'); });
+      box.addEventListener('drop', (e) => {
+        e.preventDefault();
+        box.classList.remove('is-drop');
+        const files = Array.from(e.dataTransfer.files || []);
+        if (files.length) addFiles(files);
+      });
+    }
     input.addEventListener('change', async () => {
       const files = Array.from(input.files || []);
+      if (append) { input.value = ''; if (files.length) await addFiles(files); return; }
       if (!files.length) return;
       busy('사진을 준비하는 중입니다…');
       try {
@@ -634,7 +678,7 @@
       });
     }
 
-    const fb = fileBox({ multiple: true, current: '', maxSide: 1600, quality: 0.82, allowRemove: false });
+    const fb = fileBox({ multiple: true, append: true, current: '', maxSide: 1600, quality: 0.82, allowRemove: false });
     form.querySelector('[data-file]').replaceWith(fb.el);
     const val = (k) => { const el = form.querySelector(`[data-k="${k}"]`); return el ? el.value.trim() : ''; };
 

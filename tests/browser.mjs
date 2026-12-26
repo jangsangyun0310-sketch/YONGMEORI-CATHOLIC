@@ -159,7 +159,24 @@ try {
     { name: 'a.png', mimeType: 'image/png', buffer: PNG },
     { name: 'b.png', mimeType: 'image/png', buffer: PNG },
   ]);
-  await admin.waitForFunction(() => document.querySelectorAll('.file-box .preview img').length === 2);
+  const picked = (n) => admin.waitForFunction((c) => document.querySelectorAll('.file-box .album-photo').length === c && document.getElementById('busyOverlay').hidden, n);
+  await picked(2);
+  // 다른 폴더에서 또 고르면 앞 사진에 더해지고, 같은 파일은 한 번만 들어간다
+  await admin.setInputFiles('.file-box input[type=file]', [{ name: 'c.png', mimeType: 'image/png', buffer: PNG }]);
+  await picked(3);
+  // 끌어다 놓기: 새 파일 하나 + 같은 파일 두 번
+  await admin.evaluate((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    for (let i = 0; i < 2; i++) dt.items.add(new File([bytes], 'd.png', { type: 'image/png', lastModified: 1 }));
+    document.querySelector('.file-box').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, PNG.toString('base64'));
+  await picked(4);
+  await admin.screenshot({ path: `${OUT}/admin-gallery-pick.png`, fullPage: true });
+  // ✕로 두 장 빼기
+  await admin.click('.file-box .album-photo-x');
+  await admin.click('.file-box .album-photo-x');
+  await picked(2);
   await admin.click('[data-save]');
   await admin.waitForSelector('#sectionStatus.ok', { timeout: 15000 });
   assert.equal(stack.gh.trees.length, treesBefore + 1, '사진 두 장이 한 번의 커밋으로 저장되어야 함');
