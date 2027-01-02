@@ -1,5 +1,5 @@
 ﻿# 용머리 까치(주보) 자동 올림 — 윈도우 작업 스케줄러가 매주 금요일 18시에 올리고 토요일 10시에 다시 확인 (install.ps1로 등록)
-#  1) F:\1BONA\8용머리까치\연도년까치\ 에서 이번 주일 날짜의 주보 한글 파일을 찾는다 (가장 나중에 고친 것)
+#  1) 바탕화면\연도년\용머리까치\ (2027년~)와 F:\1BONA\8용머리까치\연도년까치\ 에서 이번 주일 날짜의 주보 한글 파일을 찾는다 (가장 나중에 고친 것)
 #  2) 한글 2020으로 쪽마다 그림을 만든다
 #  3) 원칙(2026-11-21 사용자): 주보 파일은 인쇄용 "2쪽 맞춤" → 항상 1쪽(앞·뒷면 한 장)만 올린다
 #  4) 그림을 저장소에 commit·push → 배포 확인 → D1(bulletins, bulletin_images)에 넣는다
@@ -14,6 +14,7 @@ Add-Type -AssemblyName System.Drawing
 
 $Repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $SrcRoot = 'F:\1BONA\8용머리까치'
+$Desk = [Environment]::GetFolderPath('Desktop')   # 2027년부터 주보는 바탕화면\연도년\용머리까치\ 에 있음(2027-01-02 사용자)
 $Site = 'https://yongmeori-catholic.jangsangyun0310.workers.dev'
 $Data = Join-Path $env:LOCALAPPDATA 'YongmeoriBulletin'
 $Wt = "$Data\worktree"
@@ -42,7 +43,7 @@ function Save-State($s) { [IO.File]::WriteAllText($StateFile, ($s | ConvertTo-Js
 
 # ---------- 주보 파일 찾기 ----------
 function Find-Bulletin([datetime]$d) {
-  $dirs = @("$SrcRoot\$($d.Year)년까치", "$SrcRoot\$($d.Year - 1)년까치", "$SrcRoot\$($d.Year + 1)년까치") | Where-Object { Test-Path $_ }
+  $dirs = @("$SrcRoot\$($d.Year)년까치", "$SrcRoot\$($d.Year - 1)년까치", "$SrcRoot\$($d.Year + 1)년까치", "$Desk\$($d.Year)년\용머리까치", "$Desk\$($d.Year - 1)년\용머리까치") | Where-Object { Test-Path $_ }
   $c = foreach ($dir in $dirs) {
     Get-ChildItem $dir -File | Where-Object {
       $_.Extension -in '.hwp', '.hwpx' -and $_.Name -match '까치' -and $_.Name -notmatch '백업|수정사항|공지' -and
@@ -300,7 +301,7 @@ function Add-Schedule([string]$ds, $state) {
 $mutex = New-Object Threading.Mutex($false, 'Global\YongmeoriBulletinWeekly')
 if (-not $mutex.WaitOne(0)) { Log '이미 실행 중 → 종료'; exit 0 }
 try {
-  if (-not (Test-Path $SrcRoot)) { throw "주보 폴더가 없음: $SrcRoot (F: 드라이브 연결 확인)" }
+  if (-not (Test-Path $SrcRoot) -and -not (Test-Path "$Desk\$((Get-Date).Year)년\용머리까치")) { throw "주보 폴더가 없음: $SrcRoot (F: 드라이브 연결 확인)" }
   $state = Load-State
   $today = (Get-Date).Date
   if ($Date) {
